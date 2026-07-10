@@ -40,6 +40,7 @@ import {
 	formatGoalForAgent,
 	formatKickoff,
 	formatResume,
+	formatTruncationContinue,
 	GOAL_MESSAGE_TYPE,
 	GOAL_STATE_TYPE,
 	persistGoal,
@@ -49,10 +50,23 @@ import {
 } from "./state.ts";
 import { runEvaluator } from "./evaluator.ts";
 
+/** Cap on back-to-back "you were truncated, continue" injections. */
+const MAX_LENGTH_CONTINUES = 8;
+
+/**
+ * Cross-extension flag: autonomous.ts checks this so /auto and /goal never
+ * drive the agent simultaneously (double follow-up injection).
+ */
+function setGoalActiveFlag(active: boolean): void {
+	(globalThis as Record<string, unknown>).__piGoalActive = active;
+}
+
 export default function goalExtension(pi: ExtensionAPI): void {
 	let goal: GoalState = defaultState();
 	/** True while an evaluator subprocess is running (guards re-entrancy). */
 	let evaluating = false;
+	/** Consecutive truncated (stopReason "length") turns continued without evaluation. */
+	let lengthContinues = 0;
 	/** Set when /goal stop/clear or a new goal aborts an in-flight evaluator. */
 	let stopRequested = false;
 	/** Abort controller for the current evaluator subprocess. */
@@ -124,7 +138,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	function pauseGoal(ctx: ExtensionContext, reason: string): void {
 		goal.active = false;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
 		stopRequested = false;
+		setGoalActiveFlag(false);
 		persist();
 		updateStatus(ctx, "paused");
 		pushGoalMessage(`⏹ Goal paused: ${reason}`);
@@ -136,7 +152,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		goal.active = false;
 		goal.iteration = 0;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
 		stopRequested = false;
+		setGoalActiveFlag(false);
 		persist();
 		ctx.ui.setStatus("goal", undefined);
 		ctx.ui.setWidget("goal", undefined);
@@ -203,9 +221,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 
 		stopRequested = false;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
 		goal.goalText = trimmed;
 		goal.active = true;
 		goal.iteration = 0;
+		setGoalActiveFlag(true);
 		persist();
 
 		try {
@@ -239,8 +259,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		evaluatorAbort?.abort();
 		evaluatorAbort = null;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
 		goal.active = true;
 		goal.iteration = 0; // fresh iteration budget for this resume
+		setGoalActiveFlag(true);
 		persist();
 		updateStatus(ctx, "active");
 		notify(ctx, "Goal resumed.", "info");
@@ -259,6 +281,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const wasActive = goal.active;
 		goal.active = false;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
+		setGoalActiveFlag(false);
 		persist();
 		if (wasActive && !ctx.isIdle()) {
 			ctx.abort(); // stop the in-flight turn; its agent_end will see active=false
@@ -274,6 +298,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		evaluatorAbort?.abort();
 		evaluatorAbort = null;
 		goal = defaultState();
+		lengthContinues = 0;
+		setGoalActiveFlag(false);
 		persist();
 		ctx.ui.setStatus("goal", undefined);
 		ctx.ui.setWidget("goal", undefined);
@@ -308,6 +334,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			"/goal config max-iterations <n>           Set the iteration cap (default 10)",
 			"/goal config evaluator-model <pattern>    Set the evaluator model (or 'default')",
 			"/goal config evaluator-tools <a,b,…>       Set the evaluator's tools",
+			"/goal config evaluator-timeout <sec>      Kill a stuck evaluator after <sec> (default 600)",
 			"/goal help                    Show this help",
 		];
 		notify(ctx, help.join("\n"), "info");
@@ -323,6 +350,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					`  max-iterations: ${goal.config.maxIterations}`,
 					`  evaluator-model: ${goal.config.evaluatorModel ?? "default"}`,
 					`  evaluator-tools: ${goal.config.evaluatorTools.join(", ")}`,
+					`  evaluator-timeout: ${goal.config.evaluatorTimeoutSec}s`,
 					"",
 					"Change with: /goal config <key> <value>",
 				].join("\n"),
@@ -346,6 +374,15 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			goal.config.evaluatorModel = value.toLowerCase() === "default" || value === "" ? undefined : value;
 			persist();
 			notify(ctx, `evaluator-model set to ${goal.config.evaluatorModel ?? "default"}`, "info");
+		} else if (key === "evaluator-timeout") {
+			const n = Number.parseInt(value, 10);
+			if (!Number.isFinite(n) || n < 30) {
+				notify(ctx, "evaluator-timeout must be at least 30 (seconds).", "error");
+				return;
+			}
+			goal.config.evaluatorTimeoutSec = n;
+			persist();
+			notify(ctx, `evaluator-timeout set to ${n}s`, "info");
 		} else if (key === "evaluator-tools") {
 			const tools = value
 				.split(",")
@@ -359,7 +396,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			persist();
 			notify(ctx, `evaluator-tools set to ${tools.join(", ")}`, "info");
 		} else {
-			notify(ctx, `Unknown config key: ${key}. Use max-iterations, evaluator-model, or evaluator-tools.`, "error");
+			notify(ctx, `Unknown config key: ${key}. Use max-iterations, evaluator-model, evaluator-tools, or evaluator-timeout.`, "error");
 		}
 	}
 
@@ -463,6 +500,27 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
+		// Truncated turn (max-output-token cap): don't spend an evaluator round
+		// judging half a response — tell the agent to continue where it left
+		// off, without consuming an iteration. Context-WALL length stops are
+		// already turned into compaction+retry by the pi-ai Case-4 overflow
+		// patch before this handler ever sees them.
+		if (lastAssistant && lastAssistant.stopReason === "length") {
+			if (lengthContinues >= MAX_LENGTH_CONTINUES) {
+				pauseGoal(ctx, `${MAX_LENGTH_CONTINUES} consecutive truncated turns — raise maxTokens or check the model`);
+				return;
+			}
+			lengthContinues += 1;
+			updateStatus(ctx, "active", `continuing truncated turn (${lengthContinues}/${MAX_LENGTH_CONTINUES})`);
+			try {
+				pi.sendUserMessage(formatTruncationContinue(goal.goalText), { deliverAs: "followUp" });
+			} catch {
+				pauseGoal(ctx, "failed to queue truncation continue");
+			}
+			return;
+		}
+		lengthContinues = 0;
+
 		if (goal.iteration >= goal.config.maxIterations) {
 			pauseGoal(ctx, `reached max iterations (${goal.config.maxIterations})`);
 			notify(
@@ -546,7 +604,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		evaluating = false;
 		stopRequested = false;
 		consecutiveErrors = 0;
+		lengthContinues = 0;
 		evaluatorAbort = null;
+		setGoalActiveFlag(goal.active);
 		bumpEpoch();
 		updateStatus(ctx, goal.active ? "active" : "paused");
 	});
@@ -555,5 +615,6 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		stopRequested = true;
 		evaluatorAbort?.abort();
 		evaluatorAbort = null;
+		setGoalActiveFlag(false);
 	});
 }

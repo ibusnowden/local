@@ -1,0 +1,16 @@
+diff --git a/conversion/qwen.py b/conversion/qwen.py
+index 0356bd2..7f7dde1 100644
+--- a/conversion/qwen.py
++++ b/conversion/qwen.py
+@@ -672,4 +672,11 @@ class DFlashModel(Qwen3Model):
+         name, gen = item
+         if not name.startswith("model."):
+             name = "model." + name
++        # Some DFlash checkpoints (e.g. UCloud-org/GLM-5.2-FP8-DFlash) ship
++        # copies of the target's token embeddings and lm_head. The dflash arch
++        # has no TOKEN_EMBD/OUTPUT tensors: at runtime llama.cpp reuses the
++        # TARGET model's tok_embd and output head (src/models/dflash.cpp), so
++        # drop the duplicates instead of failing to map them.
++        if name in ("model.embed_tokens.weight", "model.lm_head.weight"):
++            return None
+         return super().filter_tensors((name, gen))

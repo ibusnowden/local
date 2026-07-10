@@ -221,10 +221,12 @@ export async function runEvaluator(opts: RunEvaluatorOptions): Promise<Evaluatio
 	const invocation = getPiInvocation(args);
 
 	let aborted = false;
+	let timedOut = false;
 	let exitCode: number | null = null;
 	let stderrText = "";
 	let finalText = "";
 	let usage: EvaluationResult["usage"] | undefined;
+	const timeoutMs = Math.max(30, config.evaluatorTimeoutSec || 600) * 1000;
 
 	try {
 		exitCode = await new Promise<number>((resolve) => {
@@ -285,12 +287,26 @@ export async function runEvaluator(opts: RunEvaluatorOptions): Promise<Evaluatio
 				stderrText += data.toString();
 			});
 
+			// Without a hard timeout, a hung evaluator (e.g. the model server is
+			// down or mid-restart) stalls the goal loop indefinitely.
+			const timer = setTimeout(() => {
+				timedOut = true;
+				proc.kill("SIGTERM");
+				setTimeout(() => {
+					if (!proc.killed) proc.kill("SIGKILL");
+				}, 5000);
+			}, timeoutMs);
+
 			proc.on("close", (code) => {
+				clearTimeout(timer);
 				if (stdoutBuffer.trim()) processLine(stdoutBuffer);
 				resolve(code ?? 0);
 			});
 
-			proc.on("error", () => resolve(1));
+			proc.on("error", () => {
+				clearTimeout(timer);
+				resolve(1);
+			});
 
 			const kill = () => {
 				aborted = true;
@@ -313,6 +329,19 @@ export async function runEvaluator(opts: RunEvaluatorOptions): Promise<Evaluatio
 
 	if (aborted) {
 		throw new Error("Evaluator was aborted");
+	}
+
+	if (timedOut) {
+		return {
+			achieved: false,
+			confidence: "low",
+			summary: "",
+			gaps: [],
+			nextAction: "",
+			raw: finalText,
+			error: `Evaluator timed out after ${Math.round(timeoutMs / 1000)}s (model server down or evaluation stuck)`,
+			usage,
+		};
 	}
 
 	if (exitCode !== null && exitCode !== 0 && !finalText) {

@@ -19,6 +19,8 @@ export interface GoalConfig {
 	evaluatorModel: string | undefined;
 	/** Built-in tools the evaluator subprocess may use (read-only by default). */
 	evaluatorTools: string[];
+	/** Max seconds the evaluator subprocess may run before it is killed. */
+	evaluatorTimeoutSec: number;
 }
 
 export interface GoalState {
@@ -42,10 +44,14 @@ export interface EvaluationResult {
 	usage?: { turns: number; input: number; output: number; cost: number };
 }
 
+// bash is included by default so the evaluator can VERIFY work (run tests,
+// builds, greps with pipes) instead of judging from reads alone — the same
+// "verify by exercising, not by looking" bar Claude Code's stop-gate uses.
 export const DEFAULT_CONFIG: GoalConfig = {
 	maxIterations: 10,
 	evaluatorModel: undefined,
-	evaluatorTools: ["read", "grep", "find", "ls"],
+	evaluatorTools: ["read", "grep", "find", "ls", "bash"],
+	evaluatorTimeoutSec: 600,
 };
 
 export function cloneConfig(c: GoalConfig): GoalConfig {
@@ -53,6 +59,7 @@ export function cloneConfig(c: GoalConfig): GoalConfig {
 		maxIterations: c.maxIterations,
 		evaluatorModel: c.evaluatorModel,
 		evaluatorTools: [...c.evaluatorTools],
+		evaluatorTimeoutSec: c.evaluatorTimeoutSec,
 	};
 }
 
@@ -91,6 +98,7 @@ export function restoreGoalFromEntries(entries: SessionEntry[]): GoalState {
 						maxIterations: data.config?.maxIterations ?? DEFAULT_CONFIG.maxIterations,
 						evaluatorModel: data.config?.evaluatorModel ?? DEFAULT_CONFIG.evaluatorModel,
 						evaluatorTools: data.config?.evaluatorTools ?? [...DEFAULT_CONFIG.evaluatorTools],
+						evaluatorTimeoutSec: data.config?.evaluatorTimeoutSec ?? DEFAULT_CONFIG.evaluatorTimeoutSec,
 					},
 				};
 			}
@@ -279,6 +287,15 @@ export function formatFeedback(
 	lines.push("");
 	lines.push(`Goal: ${goalText}`);
 	return lines.join("\n");
+}
+
+export function formatTruncationContinue(goalText: string): string {
+	return [
+		"[Goal loop] Your last response was cut off by the output-token limit before you finished.",
+		"Continue exactly where you left off. Do not restart or re-explain completed work.",
+		"",
+		`Goal: ${goalText}`,
+	].join("\n");
 }
 
 export function formatGoalForAgent(state: GoalState): string {

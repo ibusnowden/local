@@ -18,15 +18,18 @@ PORT=8006
 # Offload everything to GPU. If long context OOMs, raise N_CPU_MOE to push a
 # few MoE expert layers to host RAM (the node has 515 GB), trading speed.
 N_GPU_LAYERS="${N_GPU_LAYERS:-999}"
-# 256k context: MLA KV (q8_0) is only ~26 GB across 8 GPUs (~3.3 GB/GPU), well
+# 512k context: MLA KV (q8_0) is ~38 GB across 8 GPUs (~4.8 GB/GPU), well
 # within native 1M-token range so no RoPE scaling. Offload 2 MoE layers to host
 # RAM as a load-time VRAM safety margin (GPU 0 carries the extra compute buffer).
+# At 512k the tight GPUs (1-6) end with under ~2 GB free; if KV alloc OOMs, set
+# EXTRA_ARGS to spill one expert layer per tight GPU, e.g.
+#   EXTRA_ARGS='-ot blk\.(14|24|34|44|54|64)\.ffn_.*_exps=CPU'
 N_CPU_MOE="${N_CPU_MOE:-2}"
 
 # Tensor-split across the 8 GPUs is left to llama.cpp's default (even split).
 # CONTEXT_LENGTH is the total KV budget, shared across N_PARALLEL slots
 # (per-slot context = CONTEXT_LENGTH / N_PARALLEL). Raise either as VRAM allows.
-CONTEXT_LENGTH="${CONTEXT_LENGTH:-262144}"
+CONTEXT_LENGTH="${CONTEXT_LENGTH:-524288}"
 # 1 slot so a single request gets the FULL 262144 (256k) per-slot context —
 # pi and pincode both advertise a 262144 window, so per-slot must equal the
 # total budget (per-slot context = CONTEXT_LENGTH / N_PARALLEL). ctx-size is the

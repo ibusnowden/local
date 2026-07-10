@@ -13,3 +13,4 @@ logs/
 .apptainer-cache/
 .ascaris/
 cmake/
+llama.cpp-master/

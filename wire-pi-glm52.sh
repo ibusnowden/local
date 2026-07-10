@@ -57,12 +57,13 @@ cfg["providers"]["glm-5.2"] = {
             "name": "GLM-5.2 (Q3_K_XL)",
             "reasoning": True,
             "input": ["text"],
-            # Must match the server's PER-SLOT context, not the total KV budget.
-            # serve-llamacpp.sh runs CONTEXT_LENGTH=262144 over N_PARALLEL=1
-            # slot, so the per-slot context is the full 262144 (256k). This
-            # matches pincode's LOCAL_CONTEXT_WINDOW.
-            "contextWindow": 262144,
-            "maxTokens": 16384,
+            # Server per-slot context is CONTEXT_LENGTH=524288 over N_PARALLEL=1.
+            # The client window is set BELOW the server wall (524288 - 32768 =
+            # 491520) so pi's auto-compaction fires before a request can ever
+            # slam into the server's hard limit (which llama.cpp reports as a
+            # mid-stream "length" stop, not an error).
+            "contextWindow": 491520,
+            "maxTokens": 32768,
             "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
         }
     ],
@@ -88,6 +89,47 @@ with open(path, "w") as f:
     json.dump(s, f, indent=2)
 print(f"Set default provider/model to glm-5.2/{served_model} in {path}")
 PY
+fi
+
+# Re-apply the local "Case 4" overflow patch to pi-ai: llama.cpp ends a
+# generation that hits the context wall with stopReason "length" (output > 0),
+# which stock pi does not detect as overflow, so it never auto-compacts and
+# autonomous loops stall on truncated turns. pi upgrades overwrite the patched
+# file, so this script re-applies it idempotently.
+OVERFLOW_JS="${HOME}/.bun/install/global/node_modules/@earendil-works/pi-ai/dist/utils/overflow.js"
+if [ -f "${OVERFLOW_JS}" ]; then
+    /project/inniang/.venv/bin/python - "$OVERFLOW_JS" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+if "Case 4 (LOCAL PATCH" in src:
+    print(f"Case-4 overflow patch already present in {path}")
+    sys.exit(0)
+anchor = "    return false;\n}\n/**\n * Get the overflow patterns for testing purposes."
+patch = """    // Case 4 (LOCAL PATCH, re-apply after pi upgrades — see
+    // /project/inniang/inference/wire-pi-glm52.sh): Length-stop AT the context
+    // wall (llama.cpp style). Generation ran until input+cacheRead+output filled
+    // the context window, so the turn was truncated by the wall, not by the
+    // max-output-tokens cap. A plain max-tokens stop leaves the total well under
+    // the window; only treat it as overflow when the total reaches the window.
+    if (contextWindow && message.stopReason === "length" && message.usage.output > 0) {
+        const total = message.usage.input + message.usage.cacheRead + message.usage.output;
+        if (total >= contextWindow * 0.99) {
+            return true;
+        }
+    }
+    return false;
+}
+/**
+ * Get the overflow patterns for testing purposes."""
+if anchor not in src:
+    print(f"WARNING: overflow.js layout changed; apply the Case-4 patch by hand: {path}")
+    sys.exit(0)
+open(path, "w").write(src.replace(anchor, patch))
+print(f"Applied Case-4 overflow patch to {path}")
+PY
+else
+    printf 'WARNING: %s not found; is pi installed under bun?\n' "${OVERFLOW_JS}" >&2
 fi
 
 printf '\nDone. In pi: /model -> GLM-5.2, or run:\n  bun %s --provider glm-5.2 --model %s\n' \
