@@ -14,3 +14,5 @@ logs/
 .ascaris/
 cmake/
 llama.cpp-master/
+models/GLM-5.2-DFlash/
+models/GLM-5.2-FP8-tokenizer/
