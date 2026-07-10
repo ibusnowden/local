@@ -57,7 +57,8 @@ pi -e ./goal/index.ts
 | `/goal config` | Show the evaluator config. |
 | `/goal config max-iterations <n>` | Set the iteration cap (default 10). |
 | `/goal config evaluator-model <pattern>` | Set the evaluator model (or `default`). |
-| `/goal config evaluator-tools <a,b,…>` | Set the evaluator's tools (default `read,grep,find,ls`). |
+| `/goal config evaluator-tools <a,b,…>` | Set the evaluator's tools (default `read,grep,find,ls,bash`). |
+| `/goal config evaluator-timeout <sec>` | Kill a stuck evaluator after `<sec>` seconds (default 600). |
 | `/goal help` | Show help. |
 
 ### Tool
@@ -76,7 +77,7 @@ goal_status()
 2. After each agent turn (`agent_end`), the extension builds a compact transcript
    of the recent session and spawns a read-only `pi` subprocess (`--mode json
    -p --no-extensions --no-skills --no-prompt-templates --no-context-files
-   --tools read,grep,find,ls`) with an evaluator system prompt.
+   --tools read,grep,find,ls,bash`) with an evaluator system prompt.
 3. The evaluator inspects the codebase with its tools and emits a JSON verdict:
    `{ achieved, confidence, summary, gaps, nextAction }`.
 4. If `achieved` is true, the loop stops and announces success.
@@ -84,6 +85,14 @@ goal_status()
    follow-up user message so the agent continues. The loop repeats.
 6. The loop stops on: goal achieved, iteration cap reached, agent aborted/error,
    two consecutive evaluator failures, or `/goal stop`.
+7. A turn truncated by the max-output-token cap (`stopReason: length`) is NOT
+   evaluated: the agent is told to continue where it left off, without spending
+   an iteration (bounded at 8 consecutive continues). Turns that hit the context
+   WALL are auto-compacted and retried one layer lower by the pi-ai "Case 4"
+   overflow patch (re-applied by `wire-pi-glm52.sh` after pi upgrades).
+8. While a goal is active, a `globalThis.__piGoalActive` flag makes the `/auto`
+   and `/loop` drivers stand down so two extensions never inject competing
+   "continue" messages at the same `agent_end`.
 
 State (goal text, iteration count, config) persists across `/reload` and session
 resume. On reload/resume the goal is always **paused** — run `/goal continue` to
@@ -97,9 +106,9 @@ shows `🎯 N/M evaluating: <tool>` with the evaluator's current tool call.
 
 ## Notes
 
-- The evaluator runs as a separate `pi` process with read-only tools by default.
-  Add `bash` if you want it to run tests/builds for verification:
-  `/goal config evaluator-tools read,grep,find,ls,bash`.
+- The evaluator runs as a separate `pi` process. `bash` is included by default
+  so it can run tests/builds for verification; drop it for a strictly read-only
+  evaluator: `/goal config evaluator-tools read,grep,find,ls`.
 - The evaluator model defaults to your default model. Pin it with
   `/goal config evaluator-model claude-sonnet-4-5` (or `default`).
 - Each evaluation spawns a subprocess and an LLM call. The default cap of 10

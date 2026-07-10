@@ -1,15 +1,31 @@
-# Custom pi Extensions: Auto Mode, Loop, Shell Monitor, Usage
+# Custom pi Extensions: Auto Mode, Loop, Tasks, Shell Monitor, Usage
 
-Four extensions that add autonomous operation, looped tasks, shell monitoring, and
-token-usage tracking to [pi](https://pi.dev). Drop these files in
-`~/.pi/agent/extensions/` (already done) and they auto-load on the next startup
-(or run `/reload` to load them in the current session).
+Extensions that add autonomous operation, looped tasks, a persistent task list,
+shell monitoring, and token-usage tracking to [pi](https://pi.dev). Drop these
+files in `~/.pi/agent/extensions/` (already done) and they auto-load on the next
+startup (or run `/reload` to load them in the current session).
 
 | File | Provides |
 |------|----------|
 | `autonomous.ts` | `/auto` (auto mode) + `/loop` + `autonomous_status` tool + `Ctrl+Shift+A` |
+| `tasks.ts` | `tasks` tool + `/tasks` — persistent task list that survives compaction |
 | `shell-monitor.ts` | `/shell` + `/shells` + `shell_monitor` tool + live status widget |
-| `usage.ts` | `/usage` + `usage` tool + persistent token-usage log |
+| `usage.ts` | `/usage` + `usage` tool + persistent token-usage log + live context meter |
+| `goal/` | `/goal` — evaluator-gated goal loop (see `goal/README.md`) |
+
+## Long-horizon robustness (how the pieces fit)
+
+All three autonomous drivers (`/goal`, `/auto`, `/loop`) treat a `length`-stopped
+(output-token-truncated) turn as "not finished": they tell the agent to continue
+where it left off (up to 8 consecutive times) instead of misreading a truncated
+answer as a completed one. Turns that hit the CONTEXT wall are handled one layer
+lower: the local "Case 4" patch in pi-ai's `overflow.js` makes pi detect a
+length-stop at the wall as an overflow, auto-compact, and retry — the patch is
+re-applied idempotently by `/project/inniang/inference/wire-pi-glm52.sh` (run it
+after every pi upgrade, which overwrites the patched file). The drivers are
+mutually exclusive: the `/goal` evaluator loop takes precedence and `/auto` and
+`/loop` refuse to start (and stand down) while a goal is active, so two drivers
+never inject competing "continue" messages at the same `agent_end`.
 
 ## 1. Auto mode (`/auto`) — autonomous continuation à la Claude Code
 
@@ -36,7 +52,8 @@ session resume (always restored **paused** — never auto-starts).
 **How it decides to continue:** after each `agent_end`, if the just-finished run
 used any tools and the cap isn't reached, a follow-up "continue" message is queued.
 If the run used no tools (pure text answer), auto mode considers the task done and
-turns off. The `autonomous_status` tool lets the agent recall the current state.
+turns off. A `length`-truncated turn is continued in place without consuming an
+iteration. The `autonomous_status` tool lets the agent recall the current state.
 
 ## 2. Loop command (`/loop`) — run a task repeatedly
 
