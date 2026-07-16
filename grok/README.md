@@ -49,6 +49,44 @@ Options still work through the wrapper (`grok-glm-5.2 -d /path/to/repo`,
 env already set. Set a real key with `GROK_API_KEY=… grok-glm-5.2` to override
 the `local` placeholder.
 
+## Bare `grok` + in-TUI model switching (`/mode`)
+
+The per-model launchers above pin one backend each. To instead run a bare
+`grok` and switch between GLM-5.2 and Qwen3.6 from inside the TUI with `/model`
+(alias `/mode`):
+
+```bash
+# starts/uses the LiteLLM router on :4000 and wires bare grok to it
+cd /project/inniang/inference/router && ./regen-config.sh && ./router.sh &   # if not already up
+/project/inniang/inference/grok/enable-local-mode.sh --default glm-5.2
+source ~/.bashrc
+grok            # then: /model  ->  pick GLM-5.2 or Qwen3.6
+```
+
+Why this is needed: grok-dev is **single-endpoint** — a grok process has one
+fixed base URL and the picker only lists grok's built-in catalog. So local mode:
+
+1. routes both models under one base URL via the LiteLLM router (`router/`), the
+   only way to switch models inside a single grok session;
+2. patches grok's `MODELS` catalog (`dist/grok/models.js`) to our two models so
+   the picker lists them — **re-run `enable-local-mode.sh` after every grok
+   upgrade**, since a reinstall overwrites that file (idempotent; skips if
+   already patched);
+3. exports `GROK_BASE_URL`/`GROK_API_KEY` via a marked `~/.bashrc` block so bare
+   `grok` uses the router.
+
+**No overlap with pi/Kilo:** they wire providers straight to the compute-node
+endpoints (`:8006`/`:8008`) and never touch the router; local mode only sets
+`GROK_*` env and grok's own `~/.grok` + `node_modules`. The `:4000` router is
+shared, additive infra (Claude Code / fabric already use it) and grok's
+`glm-5.2` mapping there is byte-identical, so nothing else is disturbed. All
+clients of `glm-5.2` (grok, pi, Kilo, Claude Code) do share the one llama.cpp
+server, so a large in-flight prompt on it will queue everyone — that is backend
+contention, not a config conflict.
+
+Flags: `--default <id>` (startup model), `--router <url>`, `--no-bashrc` (print
+the env line instead of editing `~/.bashrc`).
+
 ## Re-wiring
 
 Re-run `wire-grok-models.sh` whenever a server moves node/port or a model comes

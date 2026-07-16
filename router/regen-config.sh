@@ -11,12 +11,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INFERENCE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-LOGS_DIR="${INFERENCE_DIR}/logs"
+# Endpoint files live in two serving trees (llama.cpp here, vLLM under /vllm),
+# so scan both — same as the pi/kilo/grok wiring scripts.
+LOGS_DIRS=("${INFERENCE_DIR}/logs" "/project/inniang/vllm/logs")
 OUT="${SCRIPT_DIR}/litellm.config.yaml"
 
 # Models to route. Add an alias here and give it a models/<alias>.sh + a
-# current-<alias>-<profile>.env to make it routable.
-MODELS=(glm-5.2)
+# current-<alias>-<profile>.env in either serving tree to make it routable.
+MODELS=(glm-5.2 qwen3.6-35b-a3b)
+# Model name grok-dev uses internally for session titles / recaps
+# (DEFAULT_TITLE_MODEL / DEFAULT_RECAP_MODEL in grok's client.js). Aliased to
+# this backend so those helper calls resolve instead of 404-ing at the router.
+TITLE_ALIAS_MODEL="grok-4.20-non-reasoning"
+TITLE_ALIAS_TARGET="qwen3.6-35b-a3b"
 
 tmp="$(mktemp)"
 trap 'rm -f "${tmp}"' EXIT
@@ -31,9 +38,14 @@ envval() {
   printf 'model_list:\n'
   for alias in "${MODELS[@]}"; do
     envf=""
-    for cand in \
-      "${LOGS_DIR}/current-${alias}-llamacpp.env" \
-      "${LOGS_DIR}/current-${alias}-ktransformers.env"; do
+    cands=()
+    for ld in "${LOGS_DIRS[@]}"; do
+      cands+=( \
+        "${ld}/current-${alias}-llamacpp.env" \
+        "${ld}/current-${alias}-vllm.env" \
+        "${ld}/current-${alias}-ktransformers.env")
+    done
+    for cand in "${cands[@]}"; do
       [ -f "${cand}" ] || continue
       jobid="$(envval "${cand}" LLAMACPP_JOB_ID)"
       [ -n "${jobid}" ] || jobid="$(envval "${cand}" KTRANSFORMERS_JOB_ID)"
@@ -59,7 +71,20 @@ envval() {
     printf '      model: openai/%s\n' "${served}"
     printf '      api_base: http://%s:%s/v1\n' "${host}" "${port}"
     printf '      api_key: local\n'
+    # Remember where the title-alias target resolved, to emit it below.
+    if [ "${alias}" = "${TITLE_ALIAS_TARGET}" ]; then
+      TA_SERVED="${served}"; TA_HOST="${host}"; TA_PORT="${port}"
+    fi
   done
+  # grok-dev's internal title/recap model, aliased onto a live backend so those
+  # helper requests do not 404 at the router.
+  if [ -n "${TA_HOST:-}" ]; then
+    printf '  - model_name: %s\n' "${TITLE_ALIAS_MODEL}"
+    printf '    litellm_params:\n'
+    printf '      model: openai/%s\n' "${TA_SERVED}"
+    printf '      api_base: http://%s:%s/v1\n' "${TA_HOST}" "${TA_PORT}"
+    printf '      api_key: local\n'
+  fi
   printf '\n'
   printf 'general_settings:\n'
   printf '  master_key: local\n\n'
