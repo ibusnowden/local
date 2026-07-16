@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Wire the open-source Grok CLI (`grok`, npm `grok-dev`) to every live local
+# model by generating one launcher wrapper per endpoint.
+#
+# Usage: /project/inniang/inference/wire-grok-models.sh [--all] [--set-default ALIAS] [--bin-dir DIR]
+#
+#   --all            include endpoint files that do not currently answer /models
+#   --set-default A  also generate a plain `grok-local` wrapper for alias A and
+#                    record A's model as grok's user-settings defaultModel
+#   --bin-dir DIR    where to write the wrappers (default: ~/.local/bin)
+#
+# WHY WRAPPERS INSTEAD OF A PROVIDER REGISTRY (as with pi/kilo):
+# grok-dev is single-endpoint. Its API base URL comes only from --base-url /
+# GROK_BASE_URL (else https://api.x.ai/v1), and the model from --model /
+# GROK_MODEL / .grok/settings.json. There is no per-provider baseUrl map, so the
+# faithful way to "reach both models" is one thin launcher per backend that
+# exports GROK_BASE_URL + GROK_MODEL before exec'ing grok. Unknown model IDs
+# pass through grok's normalizeModelId unchanged, so glm-5.2 / qwen3.6-* work.
+#
+# Like wire-pi-models.sh / wire-kilo-models.sh this spans BOTH serving trees and
+# reads host/port/served-name from the live endpoint files, and PI_*/GROK_*/
+# display metadata from each model's config in models/.
+set -euo pipefail
+
+LLAMACPP_DIR="/project/inniang/inference"
+VLLM_DIR="/project/inniang/vllm"
+LOG_DIRS=("${LLAMACPP_DIR}/logs" "${VLLM_DIR}/logs")
+CONFIG_DIRS=("${LLAMACPP_DIR}/models" "${VLLM_DIR}/models")
+BIN_DIR="${GROK_BIN_DIR:-${HOME}/.local/bin}"
+MANIFEST="${HOME}/.grok/local-launchers"
+USER_SETTINGS="${HOME}/.grok/user-settings.json"
+PYTHON="${PYTHON:-/project/inniang/.venv/bin/python}"
+
+REGISTER_ALL=0
+SET_DEFAULT=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --all) REGISTER_ALL=1; shift ;;
+        --set-default) SET_DEFAULT="${2:?--set-default needs an alias}"; shift 2 ;;
+        --bin-dir) BIN_DIR="${2:?--bin-dir needs a directory}"; shift 2 ;;
+        -h|--help)
+            sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *) printf 'Unknown argument: %s\n' "$1" >&2; exit 1 ;;
+    esac
+done
+
+if [ ! -x "${PYTHON}" ]; then
+    PYTHON="$(command -v python3 || true)"
+fi
+if ! command -v grok >/dev/null 2>&1; then
+    printf 'Grok CLI is not installed. Install it with:\n' >&2
+    printf '  %s/grok/install-grok-cli.sh\n' "${LLAMACPP_DIR}" >&2
+    exit 2
+fi
+GROK_BIN="$(command -v grok)"
+
+shopt -s nullglob
+ENV_FILES=()
+for log_dir in "${LOG_DIRS[@]}"; do
+    ENV_FILES+=("${log_dir}"/current-*-llamacpp.env "${log_dir}"/current-*-vllm.env)
+done
+shopt -u nullglob
+
+if [ "${#ENV_FILES[@]}" -eq 0 ]; then
+    printf 'No endpoint files found. Start a server first:\n' >&2
+    printf '  sbatch %s/serve-llamacpp.sh glm-5.2\n' "${LLAMACPP_DIR}" >&2
+    printf '  sbatch %s/serve-vllm.sh\n' "${VLLM_DIR}" >&2
+    exit 1
+fi
+
+# Remove wrappers from a previous run so a backend that went away does not leave
+# a dead launcher behind (mirrors kilo's managed-providers cleanup).
+if [ -f "${MANIFEST}" ]; then
+    while IFS= read -r old; do
+        [ -n "${old}" ] && rm -f "${old}"
+    done < "${MANIFEST}"
+fi
+
+mkdir -p "${BIN_DIR}" "$(dirname "${MANIFEST}")"
+: > "${MANIFEST}"
+
+DEFAULT_SERVED=""
+COUNT=0
+for env_file in "${ENV_FILES[@]}"; do
+    base="$(basename "${env_file}")"
+    stripped="${base#current-}"
+    profile="${stripped##*-}"; profile="${profile%.env}"
+    alias="${stripped%-"${profile}".env}"
+
+    read -r host port served < <(
+        # shellcheck source=/dev/null
+        source "${env_file}"
+        printf '%s %s %s\n' \
+            "${LLAMACPP_HOST:-${VLLM_HOST:-}}" \
+            "${LLAMACPP_PORT:-${VLLM_PORT:-}}" \
+            "${LLAMACPP_SERVED_NAME:-${VLLM_SERVED_NAME:-${SERVED_NAME:-${alias}}}}"
+    )
+    if [ -z "${host}" ] || [ -z "${port}" ]; then
+        printf 'skip %-22s (no host/port in %s)\n' "${alias}" "${base}" >&2
+        continue
+    fi
+    base_url="http://${host}:${port}/v1"
+
+    if curl -sf --max-time 3 "${base_url}/models" >/dev/null 2>&1; then
+        live="live"
+    elif [ "${REGISTER_ALL}" -eq 1 ]; then
+        live="unverified"
+    else
+        printf 'skip %-22s (not responding at %s; use --all while loading)\n' \
+            "${alias}" "${base_url}" >&2
+        continue
+    fi
+
+    # Display label only, for the banner the wrapper prints.
+    config=""
+    for cand_dir in "${CONFIG_DIRS[@]}"; do
+        if [ -f "${cand_dir}/${alias}.sh" ]; then config="${cand_dir}/${alias}.sh"; break; fi
+    done
+    label="$(
+        # shellcheck source=/dev/null
+        [ -n "${config}" ] && source "${config}"
+        printf '%s\n' "${GROK_LABEL:-${KILO_LABEL:-${PI_LABEL:-${alias}}}}"
+    )"
+
+    engine="llama.cpp"; [ "${profile}" = "vllm" ] && engine="vLLM"
+    wrapper="${BIN_DIR}/grok-${alias}"
+    cat > "${wrapper}" <<EOF
+#!/usr/bin/env bash
+# AUTO-GENERATED by wire-grok-models.sh — do not edit; re-run the wiring script.
+# ${label} [${engine}, self-hosted] -> ${base_url}
+export GROK_BASE_URL="${base_url}"
+export GROK_MODEL="${served}"
+export GROK_API_KEY="\${GROK_API_KEY:-local}"
+exec "${GROK_BIN}" "\$@"
+EOF
+    chmod +x "${wrapper}"
+    printf '%s\n' "${wrapper}" >> "${MANIFEST}"
+
+    printf '%-22s %-9s %s  [%s]  -> grok-%s\n' "${alias}" "${profile}" "${base_url}" "${live}" "${alias}"
+    COUNT=$((COUNT + 1))
+    [ "${alias}" = "${SET_DEFAULT}" ] && DEFAULT_SERVED="${served}"
+done
+
+if [ "${COUNT}" -eq 0 ]; then
+    printf '\nNo live endpoints found. Re-run with --all if a server is loading.\n' >&2
+    exit 1
+fi
+
+if [ -n "${SET_DEFAULT}" ]; then
+    if [ -z "${DEFAULT_SERVED}" ]; then
+        printf '\nCannot set default: %s is not among the wired endpoints.\n' "${SET_DEFAULT}" >&2
+        exit 1
+    fi
+    ln -sf "${BIN_DIR}/grok-${SET_DEFAULT}" "${BIN_DIR}/grok-local"
+    printf '%s\n' "${BIN_DIR}/grok-local" >> "${MANIFEST}"
+    if [ -n "${PYTHON}" ]; then
+        "${PYTHON}" - "${USER_SETTINGS}" "${DEFAULT_SERVED}" <<'PY'
+import json, os, sys
+path, model = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f: cfg = json.load(f)
+except (FileNotFoundError, json.JSONDecodeError): cfg = {}
+cfg["defaultModel"] = model
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f: json.dump(cfg, f, indent=2)
+os.chmod(path, 0o600)
+PY
+    fi
+    printf '\nDefault: grok-local -> grok-%s (%s)\n' "${SET_DEFAULT}" "${DEFAULT_SERVED}"
+fi
+
+printf '\nWrote %d launcher(s) into %s\n' "${COUNT}" "${BIN_DIR}"
+case ":${PATH}:" in
+    *":${BIN_DIR}:"*) : ;;
+    *) printf 'NOTE: %s is not on your PATH — add it to use the launchers.\n' "${BIN_DIR}" >&2 ;;
+esac
+printf 'Run e.g.  grok-glm-5.2   or   grok-qwen3.6-35b-a3b   (headless: add --prompt "...").\n'
