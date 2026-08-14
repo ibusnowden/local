@@ -16,3 +16,39 @@ cmake/
 llama.cpp-master/
 models/GLM-5.2-DFlash/
 models/GLM-5.2-FP8-tokenizer/
+
+# Second nested llama.cpp clone (poolside fork, branch `laguna`). Like
+# llama.cpp/ above it is an embedded git repo -- committing it would create a
+# broken gitlink; the local diff belongs in patches/.
+llama.cpp-laguna/
+
+# More model weights (see the GGUF/sif rules above)
+models/Laguna-S-2.1-GGUF/
+models/GLM-5.2-Vision-parts/
+
+# dsh (DeepSeek Harness) deployment under harness/. The upstream checkout is an
+# embedded git repo like the llama.cpp clones above -- committing it would
+# create a broken gitlink, and its local diff lives in patches/. The rest is
+# 800 MB of userspace Node, package caches, and generated runtime state.
+harness/deepseek-harness/
+harness/node/
+harness/pnpm-home/
+harness/pnpm-store/
+harness/npm-cache/
+harness/xdg-cache/
+harness/xdg-data/
+harness/shots/
+harness/workspace/
+harness/*.log
+harness/*.sock
+harness/web-config.yml
+
+# dsh's own home: sessions, attachments, storages, the profile's installed
+# node_modules, and .credentials.yaml. Only the two documents we hand-wrote are
+# tracked -- settings.yaml (the itiger provider routes) and the web profile's
+# patch layer.
+harness/dsh-home/*
+!harness/dsh-home/settings.yaml
+!harness/dsh-home/profiles/
+harness/dsh-home/profiles/*
+!harness/dsh-home/profiles/web/

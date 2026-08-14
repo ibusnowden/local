@@ -1,0 +1,128 @@
+diff --git a/packages/client/ui-primitives/src/markdown/dollarAmounts.ts b/packages/client/ui-primitives/src/markdown/dollarAmounts.ts
+new file mode 100644
+index 0000000000..c7627703e9
+--- /dev/null
++++ b/packages/client/ui-primitives/src/markdown/dollarAmounts.ts
+@@ -0,0 +1,60 @@
++/** Keep prose currency amounts out of upstream's single-dollar text math. */
++
++import { asciiDigit } from 'micromark-util-character'
++import { math } from 'micromark-extension-math'
++import { codes, types } from 'micromark-util-symbol'
++import type { Construct, Extension, State, Tokenizer } from 'micromark-util-types'
++
++const tokenizeDollarAmount: Tokenizer = function (effects, ok, nok) {
++  return start
++
++  function start(code: number | null): State | undefined {
++    /* v8 ignore next -- this partial construct is checked only at a dollar sign. */
++    if (code !== codes.dollarSign) return nok(code)
++    effects.enter(types.chunkString)
++    effects.consume(code)
++    return amount
++  }
++
++  function amount(code: number | null): State | undefined {
++    if (!asciiDigit(code)) return nok(code)
++    effects.consume(code)
++    effects.exit(types.chunkString)
++    return ok(code)
++  }
++}
++
++const dollarAmount: Construct = {
++  partial: true,
++  tokenize: tokenizeDollarAmount,
++}
++
++/**
++ * Refuse the wrapped construct wherever a dollar amount starts, before it can
++ * consume anything.
++ */
++function withoutDollarAmounts(construct: Construct): Construct {
++  const tokenize: Tokenizer = function (effects, ok, nok) {
++    const upstream = construct.tokenize.call(this, effects, ok, nok)
++    return code => effects.check(dollarAmount, nok, upstream)(code)
++  }
++  return { ...construct, tokenize }
++}
++
++/**
++ * `micromark-extension-math` with one narrowing: a `$` directly followed by a
++ * digit is a price, not an opening text-math delimiter. Two amounts in one
++ * paragraph otherwise open and close a span over the prose between them, so
++ * `revenue was $9.4 billion, up from $7.1 billion` renders `9.4 billion, up
++ * from` as math — the single most common way model output garbles. Math that
++ * genuinely starts on a digit keeps every other delimiter: `$$5x$$`,
++ * `\(5x\)`, and display blocks are untouched, and lettered inline math
++ * (`$E = mc^2$`) is unaffected.
++ * @returns The micromark syntax extension, math flow unchanged.
++ */
++export function mathWithoutDollarAmounts(): Extension {
++  const extension = math()
++  // micromark-extension-math registers exactly one text construct, under `$`.
++  const text = extension.text?.[codes.dollarSign] as Construct
++  return { ...extension, text: { [codes.dollarSign]: withoutDollarAmounts(text) } }
++}
+diff --git a/packages/client/ui-primitives/src/markdown/parse.ts b/packages/client/ui-primitives/src/markdown/parse.ts
+index 50f8f179b9..8655679a68 100644
+--- a/packages/client/ui-primitives/src/markdown/parse.ts
++++ b/packages/client/ui-primitives/src/markdown/parse.ts
+@@ -13,8 +13,8 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
+ import { gfmFromMarkdown } from 'mdast-util-gfm'
+ import { mathFromMarkdown } from 'mdast-util-math'
+ import { gfm } from 'micromark-extension-gfm'
+-import { math } from 'micromark-extension-math'
+ import { cjkFriendlyStrong } from './cjkFriendlyStrong.ts'
++import { mathWithoutDollarAmounts } from './dollarAmounts.ts'
+ import { mathCompatibility } from './mathCompatibility.ts'
+ 
+ /**
+@@ -32,13 +32,14 @@ export function parseGfm(text: string): Root {
+ 
+ /**
+  * Parse GFM markdown plus TeX math with the compatibility delimiters
+- * (the settled arm's grammar).
++ * (the settled arm's grammar), single-dollar text math narrowed by
++ * {@link mathWithoutDollarAmounts} so prose prices stay prose.
+  * @param text - Markdown source.
+  * @returns The mdast root.
+  */
+ export function parseGfmWithMath(text: string): Root {
+   return fromMarkdown(text, {
+-    extensions: [gfm(), cjkFriendlyStrong(), mathCompatibility(), math()],
++    extensions: [gfm(), cjkFriendlyStrong(), mathCompatibility(), mathWithoutDollarAmounts()],
+     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
+   })
+ }
+diff --git a/packages/client/ui-primitives/tests/markdown.client.spec.tsx b/packages/client/ui-primitives/tests/markdown.client.spec.tsx
+index 6b35712bd2..debeeac937 100644
+--- a/packages/client/ui-primitives/tests/markdown.client.spec.tsx
++++ b/packages/client/ui-primitives/tests/markdown.client.spec.tsx
+@@ -441,6 +441,26 @@ describe('MarkdownText', () => {
+     expect(container.querySelector('.katex-error')).toBeNull()
+   })
+ 
++  it('keeps prose dollar amounts out of single-dollar text math', () => {
++    const cases = [
++      'Total revenue was $9.4 billion, up from $7.1 billion.',
++      'The H100 costs $30,000 and the Ada costs $8,000.',
++      'A range of $100-$200 per unit.',
++    ]
++
++    for (const source of cases) {
++      const rendered = render(<MarkdownText text={source} />)
++      expect(rendered.container.querySelector('.katex')).toBeNull()
++      expect(rendered.container.textContent).toBe(source)
++      rendered.unmount()
++    }
++
++    const mixed = render(<MarkdownText text="Running $E = mc^2$ costs $5 per hour." />)
++    expect(mixed.container.querySelectorAll('.katex')).toHaveLength(1)
++    expect(mixed.container.querySelector('annotation')?.textContent).toBe('E = mc^2')
++    expect(mixed.container.textContent).toContain('costs $5 per hour.')
++  })
++
+   it('bounds fallback work for repeated unclosed backslash delimiters', () => {
+     const startedAt = performance.now()
+     const { container } = render(<MarkdownText text={'\\(x '.repeat(6_400)} />)
