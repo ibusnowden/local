@@ -12,6 +12,7 @@ logs/
 .hf-cache/
 .apptainer-cache/
 .ascaris/
+.webui_secret_key
 cmake/
 llama.cpp-master/
 models/GLM-5.2-DFlash/
@@ -26,11 +27,16 @@ llama.cpp-laguna/
 models/Laguna-S-2.1-GGUF/
 models/GLM-5.2-Vision-parts/
 
-# dsh (DeepSeek Harness) deployment under harness/. The upstream checkout is an
-# embedded git repo like the llama.cpp clones above -- committing it would
-# create a broken gitlink, and its local diff lives in patches/. The rest is
-# 800 MB of userspace Node, package caches, and generated runtime state.
-harness/deepseek-harness/
+# dsh (DeepSeek Harness) deployment under harness/. The checkout is VENDORED as
+# of 2026-08-15 -- its own .git was removed and THIS repo is its history now, so
+# unlike the llama.cpp clones above it is tracked rather than ignored. Its
+# in-tree .gitignore files still apply (node_modules/, lib/, *.tsbuildinfo,
+# apps/web/dist/ are excluded by them); the two entries below restate the
+# expensive ones so an upstream edit to those files cannot drag 1.8 GB in.
+harness/deepseek-harness/node_modules/
+harness/deepseek-harness/**/node_modules/
+harness/deepseek-harness/apps/web/dist/
+# The rest of harness/ is userspace Node, package caches, and runtime state.
 harness/node/
 harness/pnpm-home/
 harness/pnpm-store/
@@ -42,6 +48,11 @@ harness/workspace/
 harness/*.log
 harness/*.sock
 harness/web-config.yml
+harness/search/config/
+harness/search/data/
+harness/search/run/
+harness/search/*.log
+harness/search/*.pid
 
 # dsh's own home: sessions, attachments, storages, the profile's installed
 # node_modules, and .credentials.yaml. Only the two documents we hand-wrote are
