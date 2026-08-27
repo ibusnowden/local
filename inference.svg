@@ -1,0 +1,352 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1980" font-family="ui-sans-serif,-apple-system,'Segoe UI',sans-serif">
+<title>inference/ — self-hosted LLM serving architecture</title>
+<defs>
+  <style>
+    :root{
+      --bg:#f5f6f8; --panel:#ffffff; --border:#d6dbe2; --text:#1c2430; --text-dim:#606b7a;
+      --band-acquire-bg:#f0f2f4; --band-acquire-fg:#475569;
+      --band-gpu-bg:#eaf1ff; --band-gpu-fg:#2454c9;
+      --band-serve-bg:#eafaf1; --band-serve-fg:#0f7a52;
+      --band-router-bg:#fff6e6; --band-router-fg:#b5680a;
+      --band-avail-bg:#f4efff; --band-avail-fg:#6d28d9;
+      --arrow:#8b95a3; --arrow-direct:#c07a12;
+      --band-border:#e1e5eb; --row-alt:#f2f4f7; --new-badge:#6d28d9;
+    }
+    @media (prefers-color-scheme: dark){
+      :root{
+        --bg:#0e1218; --panel:#161b23; --border:#2a323d; --text:#e7eaef; --text-dim:#95a0b0;
+        --band-acquire-bg:#181c22; --band-acquire-fg:#9aa7b8;
+        --band-gpu-bg:#121b2c; --band-gpu-fg:#7fa8ff;
+        --band-serve-bg:#0e2018; --band-serve-fg:#52d999;
+        --band-router-bg:#22190c; --band-router-fg:#f0a83f;
+        --band-avail-bg:#1c1530; --band-avail-fg:#c1a3f7;
+        --arrow:#5b6472; --arrow-direct:#e0a94a;
+        --band-border:#2a323d; --row-alt:#1b2129; --new-badge:#b794f6;
+      }
+    }
+    text{ fill:var(--text); }
+    .title-main{ font-size:24px; font-weight:800; }
+    .title-sub{ font-size:13.5px; fill:var(--text-dim); }
+    .bandbg{ stroke:var(--band-border); stroke-width:1; }
+    .band-acquire{ fill:var(--band-acquire-bg); }
+    .band-gpu{ fill:var(--band-gpu-bg); }
+    .band-serve{ fill:var(--band-serve-bg); }
+    .band-router{ fill:var(--band-router-bg); }
+    .band-avail{ fill:var(--band-avail-bg); }
+    .bandlabel{ font-size:14.5px; font-weight:800; letter-spacing:.04em; }
+    .fg-acquire{ fill:var(--band-acquire-fg); }
+    .fg-gpu{ fill:var(--band-gpu-fg); }
+    .fg-serve{ fill:var(--band-serve-fg); }
+    .fg-router{ fill:var(--band-router-fg); }
+    .fg-avail{ fill:var(--band-avail-fg); }
+    .box{ fill:var(--panel); stroke:var(--border); stroke-width:1.2; }
+    .box-title{ font-size:13.5px; font-weight:700; }
+    .mono{ font-family:ui-monospace,'SF Mono','Cascadia Code',Consolas,monospace; font-size:11.8px; }
+    .dim{ font-size:11.3px; fill:var(--text-dim); }
+    .lane-label{ font-size:12px; font-weight:800; letter-spacing:.04em; fill:var(--text-dim); }
+    .caption{ font-size:11px; fill:var(--text-dim); }
+    .arrow{ stroke:var(--arrow); stroke-width:2; fill:none; }
+    .arrow-direct{ stroke:var(--arrow-direct); stroke-width:2; stroke-dasharray:6 5; fill:none; }
+    .arrowhead{ fill:var(--arrow); }
+    .arrowhead-direct{ fill:var(--arrow-direct); }
+    .lane-sep{ stroke:var(--border); stroke-width:1; stroke-dasharray:3 4; }
+    .footer-title{ font-size:14.5px; font-weight:800; }
+    .row-alt{ fill:var(--row-alt); }
+    .new-badge-bg{ fill:var(--new-badge); }
+    .new-badge-fg{ fill:#ffffff; font-size:10px; font-weight:800; letter-spacing:.03em; }
+    .legend-text{ font-size:11px; fill:var(--text-dim); }
+  </style>
+  <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path class="arrowhead" d="M0,0 L8,4 L0,8 Z"/>
+  </marker>
+  <marker id="arrowDirect" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path class="arrowhead-direct" d="M0,0 L8,4 L0,8 Z"/>
+  </marker>
+</defs>
+
+<rect x="0" y="0" width="1760" height="1980" fill="var(--bg)"/>
+
+<!-- ===== Title ===== -->
+<text x="40" y="42" class="title-main">inference/ — self-hosted LLM serving architecture</text>
+<text x="40" y="66" class="title-sub">/project/inniang/inference — five stages, weights on Hugging Face to a live API in a coding agent</text>
+
+<!-- legend, top right -->
+<g transform="translate(1060,20)">
+  <rect x="0" y="0" width="680" height="58" rx="8" class="box"/>
+  <text x="14" y="18" class="legend-text" font-weight="700">flow:</text>
+  <line x1="52" y1="14" x2="92" y2="14" class="arrow" marker-end="url(#arrow)"/>
+  <text x="100" y="18" class="legend-text">control / data</text>
+  <line x1="210" y1="14" x2="250" y2="14" class="arrow-direct" marker-end="url(#arrowDirect)"/>
+  <text x="258" y="18" class="legend-text">direct wiring (bypasses the proxy)</text>
+  <text x="14" y="40" class="legend-text" font-weight="700">stages:</text>
+  <circle cx="66" cy="36" r="5" class="band-acquire" stroke="var(--band-border)"/><text x="76" y="40" class="legend-text">acquire</text>
+  <circle cx="140" cy="36" r="5" class="band-gpu" stroke="var(--band-border)"/><text x="150" y="40" class="legend-text">gpu job</text>
+  <circle cx="216" cy="36" r="5" class="band-serve" stroke="var(--band-border)"/><text x="226" y="40" class="legend-text">serving</text>
+  <circle cx="290" cy="36" r="5" class="band-router" stroke="var(--band-border)"/><text x="300" y="40" class="legend-text">routing</text>
+  <circle cx="366" cy="36" r="5" class="band-avail" stroke="var(--band-border)"/><text x="376" y="40" class="legend-text">available</text>
+  <text x="440" y="40" class="legend-text">Slurm partition: bigTiger (itiger01-11)</text>
+</g>
+
+<!-- ================= BAND A: ACQUIRE ================= -->
+<rect x="20" y="90" width="1720" height="400" rx="14" class="bandbg band-acquire"/>
+<text x="40" y="120" class="bandlabel fg-acquire">1 · ACQUIRE — one-time setup, login node (internet, no GPU)</text>
+
+<!-- row 1: download path -->
+<g>
+  <rect x="40" y="148" width="260" height="88" rx="8" class="box"/>
+  <text x="54" y="170" class="box-title">Hugging Face Hub</text>
+  <text x="54" y="192" class="dim">unsloth/&lt;Model&gt;-GGUF repos</text>
+  <text x="54" y="208" class="dim">pre-quantized shards</text>
+  <line x1="300" y1="192" x2="340" y2="192" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="340" y="148" width="300" height="88" rx="8" class="box"/>
+  <text x="354" y="170" class="box-title">download-&lt;model&gt;-gguf.sh</text>
+  <text x="354" y="190" class="mono">-glm52 · -qwen38-flash · -ds4 …</text>
+  <text x="354" y="208" class="dim">hf download --include &lt;QUANT&gt;/*</text>
+  <line x1="640" y1="192" x2="680" y2="192" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="680" y="148" width="340" height="88" rx="8" class="box"/>
+  <text x="694" y="170" class="box-title">models/&lt;Model&gt;-GGUF/&lt;QUANT&gt;/</text>
+  <text x="694" y="190" class="mono">*.gguf (multi-part shards)</text>
+  <text x="694" y="208" class="dim">e.g. Q8_0/ · UD-Q4_K_XL/ · UD-IQ2_XXS/</text>
+</g>
+
+<!-- row 2: build-from-source path -->
+<g>
+  <rect x="40" y="250" width="260" height="88" rx="8" class="box"/>
+  <text x="54" y="272" class="box-title">GitHub — PR / fork branch</text>
+  <text x="54" y="294" class="dim">e.g. ggml-org#27742 (qwen4exp)</text>
+  <text x="54" y="310" class="dim">poolside/llama.cpp branch laguna</text>
+  <line x1="300" y1="294" x2="340" y2="294" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="340" y="250" width="300" height="88" rx="8" class="box"/>
+  <text x="354" y="272" class="box-title">build-&lt;variant&gt;.sh</text>
+  <text x="354" y="292" class="mono">-qwen-next · -laguna · -ds4</text>
+  <text x="354" y="310" class="dim">login-node CUDA build, arch not upstream</text>
+  <line x1="640" y1="294" x2="680" y2="294" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="680" y="250" width="340" height="88" rx="8" class="box"/>
+  <text x="694" y="272" class="box-title">llama.cpp-&lt;variant&gt;/build/bin/</text>
+  <text x="694" y="292" class="mono">llama-server</text>
+  <text x="694" y="310" class="dim">native CUDA binary, arch=89 (Ada)</text>
+</g>
+
+<!-- row 3: prebuilt container path -->
+<g>
+  <rect x="40" y="352" width="260" height="88" rx="8" class="box"/>
+  <text x="54" y="374" class="box-title">ggml-org CUDA image</text>
+  <text x="54" y="394" class="mono">ghcr.io/ggml-org/llama.cpp</text>
+  <text x="54" y="410" class="dim">server-cuda — upstream arches only</text>
+  <line x1="300" y1="396" x2="340" y2="396" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="340" y="352" width="300" height="88" rx="8" class="box"/>
+  <text x="354" y="374" class="box-title">pull-llamacpp.sh</text>
+  <text x="354" y="394" class="mono">apptainer pull --force</text>
+  <text x="354" y="410" class="dim">login node, one time</text>
+  <line x1="640" y1="396" x2="680" y2="396" class="arrow" marker-end="url(#arrow)"/>
+
+  <rect x="680" y="352" width="340" height="88" rx="8" class="box"/>
+  <text x="694" y="374" class="box-title">llama-cpp-server-cuda.sif</text>
+  <text x="694" y="394" class="mono">/app/llama-server</text>
+  <text x="694" y="410" class="dim">apptainer image, run with --nv</text>
+</g>
+
+<!-- tie box -->
+<rect x="1080" y="148" width="400" height="292" rx="8" class="box" stroke="var(--band-acquire-fg)" stroke-width="1.6"/>
+<text x="1096" y="172" class="box-title fg-acquire">models/&lt;alias&gt;.sh</text>
+<text x="1096" y="192" class="dim">one config file per served model — ties</text>
+<text x="1096" y="208" class="dim">the outputs above together:</text>
+<text x="1096" y="230" class="mono">MODEL_GGUF</text><text x="1250" y="230" class="dim">from a row above</text>
+<text x="1096" y="252" class="mono">NATIVE=1 + NATIVE_BIN, or .sif</text>
+<text x="1096" y="274" class="mono">PORT, N_GPU_LAYERS, N_CPU_MOE</text>
+<text x="1096" y="296" class="mono">CONTEXT_LENGTH, N_PARALLEL,</text>
+<text x="1096" y="316" class="mono">KV_CACHE_TYPE, SPEC_TYPE</text>
+<text x="1096" y="338" class="mono">PI_LABEL / PI_CONTEXT_WINDOW …</text>
+<text x="1250" y="338" class="dim">client metadata</text>
+<text x="1096" y="368" class="dim">read by serve-llamacpp.sh via</text>
+<text x="1096" y="384" class="dim">"sbatch serve-llamacpp.sh &lt;alias&gt;"</text>
+<text x="1096" y="410" class="dim">— the alias is the only thing you pick</text>
+
+<line x1="1020" y1="192" x2="1080" y2="230" class="arrow" marker-end="url(#arrow)"/>
+<line x1="1020" y1="294" x2="1080" y2="294" class="arrow" marker-end="url(#arrow)"/>
+<line x1="1020" y1="396" x2="1080" y2="358" class="arrow" marker-end="url(#arrow)"/>
+
+<!-- A -> B connector -->
+<path d="M 1280 440 L 1280 500 L 330 500 L 330 530" class="arrow" marker-end="url(#arrow)"/>
+
+<!-- ================= BAND B: GPU JOB ================= -->
+<rect x="20" y="530" width="1720" height="200" rx="14" class="bandbg band-gpu"/>
+<text x="40" y="558" class="bandlabel fg-gpu">2 · GPU JOB — Slurm (bigTiger partition)</text>
+
+<rect x="100" y="590" width="460" height="110" rx="8" class="box" stroke="var(--band-gpu-fg)" stroke-width="1.6"/>
+<text x="116" y="612" class="box-title fg-gpu">sbatch serve-llamacpp.sh &lt;alias&gt;</text>
+<text x="116" y="632" class="dim">generic launcher, alias-driven</text>
+<text x="116" y="648" class="dim">sources models/&lt;alias&gt;.sh</text>
+<text x="116" y="664" class="dim">runs native binary or the container</text>
+<text x="116" y="680" class="dim">auto-resubmits before wall-time cap</text>
+
+<rect x="600" y="590" width="290" height="110" rx="8" class="box"/>
+<text x="616" y="612" class="box-title">serve-rpc2.sh &lt;alias&gt;</text>
+<text x="616" y="632" class="dim">2-node RPC split</text>
+<text x="616" y="648" class="dim">only for models too big for one</text>
+<text x="616" y="664" class="dim">node's 384GB VRAM (full qwen3.8,</text>
+<text x="616" y="680" class="dim">657GB at UD-IQ2_XXS)</text>
+
+<rect x="930" y="590" width="360" height="110" rx="8" class="box"/>
+<text x="946" y="612" class="box-title">serve-ds4.sh / serve-laguna.sh</text>
+<text x="946" y="632" class="dim">model-specific launchers</text>
+<text x="946" y="648" class="dim">own build tree, own static gres</text>
+<text x="946" y="664" class="dim">reservation, partial-node sizing</text>
+<text x="946" y="680" class="dim">(e.g. 4 or 7 of the 8 GPUs)</text>
+
+<text x="100" y="720" class="caption">Slurm partition bigTiger: itiger01 (8×H100 80GB) · itiger02-06 (8×RTX 6000 Ada, 384GB VRAM/node) · itiger07/08/10/11 (8×RTX 5000 Ada, 256GB/node)</text>
+
+<!-- B -> C connector -->
+<path d="M 330 700 L 330 745 L 300 745 L 300 770" class="arrow" marker-end="url(#arrow)"/>
+
+<!-- ================= BAND C: SERVING ================= -->
+<rect x="20" y="770" width="1720" height="200" rx="14" class="bandbg band-serve"/>
+<text x="40" y="798" class="bandlabel fg-serve">3 · SERVING — on the allocated compute node</text>
+
+<rect x="100" y="830" width="420" height="120" rx="8" class="box" stroke="var(--band-serve-fg)" stroke-width="1.6"/>
+<text x="116" y="852" class="box-title fg-serve">llama-server process</text>
+<text x="116" y="872" class="dim">native binary OR apptainer container</text>
+<text x="116" y="888" class="dim">loads the GGUF, builds the KV cache</text>
+<text x="116" y="904" class="dim">OpenAI-compatible API on</text>
+<text x="116" y="920" class="mono">0.0.0.0:PORT</text>
+<line x1="520" y1="890" x2="600" y2="890" class="arrow" marker-end="url(#arrow)"/>
+
+<rect x="600" y="830" width="420" height="120" rx="8" class="box" stroke="var(--band-serve-fg)" stroke-width="1.6"/>
+<text x="616" y="852" class="box-title fg-serve">logs/current-&lt;alias&gt;-&lt;profile&gt;.env</text>
+<text x="616" y="872" class="dim">{host, port, job id}</text>
+<text x="616" y="888" class="dim">single source of truth for everything</text>
+<text x="616" y="904" class="dim">downstream — written fresh on every</text>
+<text x="616" y="920" class="dim">launch, including wall-time resubmits</text>
+
+<rect x="1080" y="830" width="290" height="120" rx="8" class="box" stroke-dasharray="4 3"/>
+<text x="1096" y="852" class="box-title">vLLM (sibling tree)</text>
+<text x="1096" y="872" class="dim">/project/inniang/vllm — not this repo</text>
+<text x="1096" y="888" class="dim">serves qwen3.8-27b (:8012, itiger01)</text>
+<text x="1096" y="904" class="dim">the same way, into its own logs/ —</text>
+<text x="1096" y="920" class="dim">same env-file format, discovered too</text>
+<line x1="1080" y1="890" x2="1020" y2="890" class="arrow-direct" marker-end="url(#arrowDirect)"/>
+
+<!-- C -> D connector -->
+<path d="M 810 950 L 810 995 L 260 995 L 260 1010" class="arrow" marker-end="url(#arrow)"/>
+
+<!-- ================= BAND D: ROUTING ================= -->
+<rect x="20" y="1010" width="1720" height="320" rx="14" class="bandbg band-router"/>
+<text x="40" y="1038" class="bandlabel fg-router">4 · ROUTING — login node, two independent paths</text>
+
+<text x="40" y="1062" class="lane-label">LANE 1 — PROXIED: stable alias, survives the node moving</text>
+<rect x="100" y="1076" width="300" height="96" rx="8" class="box"/>
+<text x="114" y="1098" class="box-title">router/regen-config.sh</text>
+<text x="114" y="1118" class="dim">scans logs/current-*.env (both trees)</text>
+<text x="114" y="1134" class="dim">keeps only jobs squeue shows RUNNING</text>
+<line x1="400" y1="1124" x2="440" y2="1124" class="arrow" marker-end="url(#arrow)"/>
+
+<rect x="440" y="1076" width="280" height="96" rx="8" class="box"/>
+<text x="454" y="1098" class="box-title">litellm.config.yaml</text>
+<text x="454" y="1118" class="dim">model_name -&gt; api_base, regenerated</text>
+<text x="454" y="1134" class="dim">router.sh reads this at startup only</text>
+<line x1="720" y1="1124" x2="760" y2="1124" class="arrow" marker-end="url(#arrow)"/>
+
+<rect x="760" y="1076" width="280" height="96" rx="8" class="box" stroke="var(--band-router-fg)" stroke-width="1.6"/>
+<text x="774" y="1098" class="box-title fg-router">router/router.sh</text>
+<text x="774" y="1118" class="dim">LiteLLM proxy, 127.0.0.1:4000</text>
+<text x="774" y="1134" class="dim">stable alias regardless of node</text>
+<line x1="1040" y1="1124" x2="1080" y2="1124" class="arrow" marker-end="url(#arrow)"/>
+
+<rect x="1080" y="1076" width="320" height="96" rx="8" class="box" stroke="var(--band-router-fg)" stroke-width="1.6"/>
+<text x="1094" y="1098" class="box-title fg-router">claude-router.py :8789</text>
+<text x="1094" y="1118" class="dim">local model name -&gt; :4000; else -&gt;</text>
+<text x="1094" y="1134" class="dim">api.anthropic.com untouched (keeps</text>
+<text x="1094" y="1150" class="dim">Claude Pro/Max OAuth working)</text>
+
+<line x1="60" y1="1200" x2="1700" y2="1200" class="lane-sep"/>
+<text x="40" y="1194" class="lane-label">LANE 2 — DIRECT: lowest latency, reads the env files itself, bypasses lane 1 entirely</text>
+
+<rect x="100" y="1208" width="300" height="90" rx="8" class="box"/>
+<text x="114" y="1230" class="box-title">wire-pi-models.sh</text>
+<text x="114" y="1250" class="dim">reads the same logs/current-*.env</text>
+<text x="114" y="1266" class="dim">points Pi's /model picker at host:port</text>
+
+<rect x="440" y="1208" width="300" height="90" rx="8" class="box"/>
+<text x="454" y="1230" class="box-title">wire-kilo-models.sh</text>
+<text x="454" y="1250" class="dim">same discovery mechanism</text>
+<text x="454" y="1266" class="dim">wires the Kilo Code CLI</text>
+
+<!-- D -> E connectors -->
+<path d="M 1240 1172 L 1240 1265 L 210 1265 L 210 1370" class="arrow" marker-end="url(#arrow)"/>
+<path d="M 900 1172 L 900 1265 L 1200 1265 L 1200 1370" class="arrow" marker-end="url(#arrow)"/>
+<path d="M 250 1298 L 250 1335 L 540 1335 L 540 1370" class="arrow-direct" marker-end="url(#arrowDirect)"/>
+<path d="M 590 1298 L 590 1350 L 870 1350 L 870 1370" class="arrow-direct" marker-end="url(#arrowDirect)"/>
+
+<!-- ================= BAND E: MODEL AVAILABLE ================= -->
+<rect x="20" y="1370" width="1720" height="180" rx="14" class="bandbg band-avail"/>
+<text x="40" y="1398" class="bandlabel fg-avail">5 · MODEL AVAILABLE — consumers</text>
+
+<rect x="60" y="1430" width="300" height="90" rx="8" class="box" stroke="var(--band-avail-fg)" stroke-width="1.6"/>
+<text x="76" y="1454" class="box-title fg-avail">Claude Code</text>
+<text x="76" y="1476" class="dim">-&gt; claude-router.py :8789</text>
+<text x="76" y="1492" class="dim">OAuth-transparent for real models</text>
+
+<rect x="390" y="1430" width="300" height="90" rx="8" class="box"/>
+<text x="406" y="1454" class="box-title">Pi agent CLI</text>
+<text x="406" y="1476" class="dim">-&gt; direct host:port</text>
+<text x="406" y="1492" class="dim">(wire-pi-models.sh)</text>
+
+<rect x="720" y="1430" width="300" height="90" rx="8" class="box"/>
+<text x="736" y="1454" class="box-title">Kilo Code CLI</text>
+<text x="736" y="1476" class="dim">-&gt; direct host:port</text>
+<text x="736" y="1492" class="dim">(wire-kilo-models.sh)</text>
+
+<rect x="1050" y="1430" width="300" height="90" rx="8" class="box" stroke="var(--band-avail-fg)" stroke-width="1.6"/>
+<text x="1066" y="1454" class="box-title fg-avail">fabric / other OpenAI clients</text>
+<text x="1066" y="1476" class="dim">-&gt; LiteLLM :4000</text>
+<text x="1066" y="1492" class="dim">anything hardcoding one base URL</text>
+
+<rect x="1380" y="1430" width="300" height="90" rx="8" class="box" stroke-dasharray="4 3"/>
+<text x="1396" y="1454" class="box-title">test-*.sh smoke tests</text>
+<text x="1396" y="1476" class="dim">-&gt; direct host:port</text>
+<text x="1396" y="1492" class="dim">dev/debug only</text>
+
+<!-- ================= FOOTER: model table (ground truth, not the top-level ================= -->
+<!-- README, which predates the 2026-08-14 fleet cut) -- checked directly against -->
+<!-- squeue and logs/current-*.env at write time. -->
+<text x="40" y="1594" class="footer-title">Live right now — checked 2026-08-27, from squeue + logs/current-*.env</text>
+<g transform="translate(40,1610)">
+  <rect x="0" y="0" width="1680" height="26" class="row-alt"/>
+  <text x="12" y="18" class="dim" font-weight="700">ALIAS</text>
+  <text x="420" y="18" class="dim" font-weight="700">HOST:PORT</text>
+  <text x="620" y="18" class="dim" font-weight="700">BACKEND</text>
+
+  <text x="12" y="44" class="mono">qwen3.8-27b</text>
+  <text x="420" y="44" class="mono">itiger01:8012</text>
+  <text x="620" y="44" class="dim">vLLM, external tree (/project/inniang/vllm), 2×H100</text>
+
+  <rect x="0" y="52" width="1680" height="30" rx="6" fill="var(--band-avail-bg)" stroke="var(--band-avail-fg)" stroke-width="1.2"/>
+  <text x="12" y="72" class="mono" font-weight="700">qwen3.8-flash</text>
+  <text x="420" y="72" class="mono" font-weight="700">itiger03:8012</text>
+  <text x="620" y="72" class="dim">llama.cpp PR#27742 (qwen4exp), fully VRAM-resident (Q8_0, 188GB)</text>
+  <rect x="1590" y="57" width="42" height="20" rx="4" class="new-badge-bg"/>
+  <text x="1600" y="71" class="new-badge-fg">NEW</text>
+
+  <text x="12" y="102" class="caption">Both rows show :8012 — different hosts, no conflict. Ports aren't globally unique here; host:port is the actual key.</text>
+</g>
+
+<text x="40" y="1742" class="footer-title" style="font-size:13.5px">Configured, not currently running</text>
+<g transform="translate(40,1758)">
+  <rect x="0" y="0" width="1680" height="26" class="row-alt"/>
+  <text x="12" y="18" class="mono">deepseek-v4-flash</text>
+  <text x="620" y="18" class="dim">llama.cpp master, DSpark spec-decode — job just ended; relaunch: sbatch serve-ds4.sh</text>
+
+  <text x="12" y="44" class="mono">glm-5.2 · laguna-s-2.1 · qwen3.6-35b-a3b</text>
+  <text x="620" y="44" class="dim">weights deleted in the 2026-08-14 fleet cut (per regen-config.sh); scripts survive</text>
+
+  <rect x="0" y="52" width="1680" height="26" class="row-alt"/>
+  <text x="12" y="70" class="mono">qwen3.8 (full, 2.4T-A95B)</text>
+  <text x="620" y="70" class="dim">GGUF deleted 2026-08-18 to reclaim disk; download-qwen38-gguf.sh + sbatch serve-rpc2.sh to bring back</text>
+</g>
+
+</svg>
