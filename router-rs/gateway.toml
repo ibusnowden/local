@@ -1,0 +1,34 @@
+# Unified Rust Inference Gateway configuration.
+# Replaces LiteLLM (router/litellm.config.yaml + regen-config.sh) and claude-router.py.
+
+openai_bind = "127.0.0.1:4000"
+anthropic_bind = "127.0.0.1:8789"
+anthropic_upstream = "https://api.anthropic.com"
+api_key_file = "/project/inniang/inference/.webui_secret_key"
+
+poll_interval_secs = 5
+probe_timeout_secs = 2
+request_timeout_secs = 600
+
+# Live SLURM endpoint files (current-<alias>-<profile>.env) are auto-discovered here.
+env_dirs = [
+  "/project/inniang/inference/logs",
+  "/project/inniang/vllm/logs",
+]
+
+# Matching models/<alias>.sh files are checked for WIRE_SKIP=1.
+model_config_dirs = [
+  "/project/inniang/inference/models",
+  "/project/inniang/vllm/models",
+]
+
+# Per-alias defaults injected ONLY when absent from the caller's request.
+[defaults."glm-5.3-flash".chat_template_kwargs]
+reasoning_effort = "low"
+clear_thinking = true
+
+[defaults."qwen3.8-27b".chat_template_kwargs]
+reasoning_effort = "low"
+
+[defaults."qwen3.8-flash".chat_template_kwargs]
+reasoning_effort = "low"

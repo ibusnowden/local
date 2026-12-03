@@ -1,5 +1,6 @@
 # Model weights and containers (hundreds of GB / multi-GB binaries)
 models/GLM-5.2-GGUF/
+models/flint/
 *.sif
 *.gguf
 
@@ -13,6 +14,8 @@ logs/
 .apptainer-cache/
 .ascaris/
 .webui_secret_key
+*.pid
+router-rs/target/
 cmake/
 llama.cpp-master/
 models/GLM-5.2-DFlash/
@@ -26,6 +29,28 @@ llama.cpp-laguna/
 # More model weights (see the GGUF/sif rules above)
 models/Laguna-S-2.1-GGUF/
 models/GLM-5.2-Vision-parts/
+models/DeepSeek-V4.1-Flash-1017-GGUF/
+models/DeepSeek-V4.1-Flash-1017-meta/
+models/GLM-5.3-Flash-GGUF/
+models/LFM2.5-2.6B-GGUF/
+
+# Open WebUI state: webui.db holds chat history, accounts and password hashes,
+# vector_db/ holds embedded documents. Never publish.
+openwebui/data/
+
+# Further nested clones (embedded git repos -- same broken-gitlink problem as
+# llama.cpp/ above) and the ComfyUI virtualenv.
+llama.cpp-qwen-next/
+llama.cpp-glm53/
+llama.cpp-ds41/
+comfyui/
+comfyui-venv/
+
+# Local scratch: screenshots, generated video, and the zipped copy of
+# llmstack-guide/ (the directory itself is the source).
+Screenshot*.png
+media/**/*.mp4
+llmstack-guide.zip
 
 # dsh (DeepSeek Harness) deployment under harness/. The checkout is VENDORED as
 # of 2026-08-15 -- its own .git was removed and THIS repo is its history now, so

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Manage the Claude Code router (Anthropic passthrough + local GLM-5.2).
+# Manage the Claude Code router (Anthropic passthrough + live local models)
+# backed by the Rust infer-gw binary.
 # Must run on the login node where you run `claude` (it reaches both the internet
 # and itiger* over LAN). Claude Code's ANTHROPIC_BASE_URL points at 127.0.0.1:PORT.
 #
 #   claude-router.sh {start|stop|restart|status}
 set -euo pipefail
 DIR=/project/inniang/inference
-PY=/project/inniang/.venv/bin/python
+BIN="$DIR/router-rs/target/release/infer-gw"
+CFG="$DIR/router-rs/gateway.toml"
 PIDF="$DIR/.claude-router.pid"
 LOG="$DIR/logs/claude-router.log"
 PORT="${CLAUDE_ROUTER_PORT:-8789}"
@@ -15,13 +17,17 @@ is_up() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 
 start() {
   if is_up; then echo "already running (PID $(cat "$PIDF")) on 127.0.0.1:$PORT"; return 0; fi
-  pkill -f "claude-router\.py" 2>/dev/null || true; sleep 1
+  if [ ! -x "$BIN" ]; then
+    echo "building infer-gw..."
+    cargo build --release --manifest-path "$DIR/router-rs/Cargo.toml"
+  fi
+  pkill -f "claude-router\.py" 2>/dev/null || true
   mkdir -p "$DIR/logs"
-  nohup "$PY" "$DIR/claude-router.py" >> "$LOG" 2>&1 &
+  nohup "$BIN" --config "$CFG" --no-openai --anthropic-bind "127.0.0.1:$PORT" >> "$LOG" 2>&1 &
   echo $! > "$PIDF"
-  sleep 2
-  if is_up; then echo "started (PID $(cat "$PIDF")) on 127.0.0.1:$PORT  (log: $LOG)";
-  else echo "FAILED to start — see $LOG"; tail -8 "$LOG"; return 1; fi
+  sleep 1
+  if is_up; then echo "started infer-gw (PID $(cat "$PIDF")) on 127.0.0.1:$PORT  (log: $LOG)";
+  else echo "FAILED to start — see $LOG"; tail -12 "$LOG"; return 1; fi
 }
 stop() {
   if [ -f "$PIDF" ]; then kill "$(cat "$PIDF")" 2>/dev/null || true; rm -f "$PIDF"; fi
@@ -31,9 +37,7 @@ stop() {
 status() {
   if is_up; then
     echo "running (PID $(cat "$PIDF")) on 127.0.0.1:$PORT"
-    curl -sS --max-time 8 -o /dev/null -w "  glm-5.2 path -> HTTP %{http_code}\n" \
-      -X POST "http://127.0.0.1:$PORT/v1/messages" -H 'content-type: application/json' \
-      -d '{"model":"glm-5.2","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}' 2>/dev/null || echo "  (health check failed)"
+    curl -sS --max-time 5 "http://127.0.0.1:$PORT/health" && echo "" || echo "  (health check failed)"
   else echo "not running — start with: $0 start"; fi
 }
 case "${1:-status}" in
