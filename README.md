@@ -10,10 +10,10 @@ the fleet is two models, both Qwen3.8**:
 
 Both ports are 8012 — ports are not globally unique here, `host:port` is the key.
 
-Clients (**pi** and **grok**) are wired **directly** to each backend's
-`host:port` by `wire-pi-models.sh` / `wire-grok-models.sh`. The LiteLLM router on
-`127.0.0.1:4000` exists for consumers that want a stable alias regardless of
-which node SLURM picked. Backend served-model names match the aliases.
+**pi** is wired **directly** to each backend's `host:port` by
+`wire-pi-models.sh`. The Rust `infer-gw` router on `127.0.0.1:4000` exists for
+consumers that want a stable alias regardless of which node SLURM picked.
+Backend served-model names match the aliases.
 
 Everything else this repo can serve has had its weights deleted — see
 [Retired models](#retired-models). Their scripts survive as re-download recipes.
@@ -145,11 +145,10 @@ srun -p bigTiger --nodelist=itiger04 --nodes=1 --ntasks=1 --time=00:03:00 \
 - `pull-llamacpp.sh` — pulls the prebuilt ggml-org CUDA container (`.sif`), which
   only carries upstream architectures.
 - `cuda-runtime-env.sh` — see [Gotchas](#gotchas).
-- `router-rs/` — Rust inference gateway (`infer-gw`): zero-copy SSE proxy for OpenAI (`:4000`) + Anthropic (`:8789`) with live `current-*.env` auto-discovery.
+- `router-rs/` — Rust inference gateway (`infer-gw`): zero-copy SSE proxy for OpenAI (`:4000`) with live `current-*.env` auto-discovery.
 - `router/router.sh` — launches `infer-gw` by default (`--legacy-litellm` for the old LiteLLM path). `router/regen-config.sh` is only needed for `--legacy-litellm`.
-- `wire-pi-models.sh`, `wire-grok-models.sh` — direct client wiring.
-- `pi/`, `grok/` — agent setup and installers, each with its own README.
-- `harness/` — the vendored dsh (DeepSeek Harness) web UI deployment.
+- `wire-pi-models.sh` — direct `pi` client wiring.
+- `pi/` — `pi` agent setup and installer; see `pi/README.md`.
 - `patches/` — local llama.cpp diffs; see `patches/README.md`.
 - `tests/` — GLM chat-parser regression tests, runnable on a login node.
 - `llama.cpp/` (pinned), `llama.cpp-master/`, `llama.cpp-qwen-next/` (PR#27742).
@@ -170,11 +169,10 @@ have **no internet**, so serve configs need direct snapshot paths.
 
 ## Router
 
-`router/router.sh` now runs the Rust **`infer-gw`** gateway (`router-rs/`), which
-replaces both LiteLLM and `claude-router.py`:
+`router/router.sh` runs the Rust **`infer-gw`** gateway (`router-rs/`):
 
 ```bash
-/project/inniang/inference/router/router.sh          # OpenAI :4000 + Anthropic :8789
+/project/inniang/inference/router/router.sh          # OpenAI :4000
 /project/inniang/inference/router/router.sh --legacy-litellm
 ```
 
@@ -186,26 +184,18 @@ replaces both LiteLLM and `claude-router.py`:
 - **Zero-copy SSE streaming:** pipes upstream chunks straight through without Python
   JSON re-serialization; client disconnect immediately cancels upstream generation.
 
-## Clients
+## Client (`pi`)
 
 ```bash
-/project/inniang/inference/wire-pi-models.sh      # pi   /model picker
-/project/inniang/inference/wire-grok-models.sh    # grok /model picker
+/project/inniang/inference/wire-pi-models.sh      # pi /model picker
 ```
 
-Both discover any backend that has written an endpoint file and answers, across
+Discovers any backend that has written an endpoint file and answers, across
 both serving trees. `WIRE_SKIP=1` in a profile keeps a running backend out of the
-pickers without stopping it.
-
-Note the `PI_` prefix on the metadata variables is historical, not pi-specific:
-**`wire-grok-models.sh` reads `PI_CONTEXT_WINDOW` too**, so changing that one
-value moves both clients together.
+picker without stopping it.
 
 - `pi/` — the `/goal` evaluator loop and `web_search`/`web_fetch` extensions,
   installed by `pi/install-pi-setup.sh`. See [`pi/README.md`](pi/README.md).
-- `grok/` — xAI's `grok` CLI wired to the local fleet and only the local fleet,
-  enforced by `[models] allowed_models`, with xAI's browser/cloud auth replaced
-  by a local no-op provider. See [`grok/README.md`](grok/README.md).
 
 ## Gotchas
 
